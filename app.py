@@ -262,7 +262,7 @@ try:
         pages = ["Academics"]
     if brand["enable_ai_assistant"] == "1":
         pages.append("AI assistant")
-    if principal:
+    if user_role in {"principal", "developer"}:
         pages.append("Audit Log")
     if developer:
         pages.append("Developer Console")
@@ -770,7 +770,7 @@ elif page == "AI assistant":
             history.append(("assistant", body))
             st.rerun()
 
-elif page == "Audit Log" and principal:
+elif page == "Audit Log" and user_role in {"principal", "developer"}:
     st.subheader("Payment audit log")
     events = register.transactions()
     search = st.text_input("Search transactions", placeholder="Receipt, student, date or staff").strip().casefold()
