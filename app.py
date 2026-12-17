@@ -104,15 +104,17 @@ def login():
 
 
 login()
-developer = st.session_state.user_role == "developer"
-principal = developer or st.session_state.user_role in {"principal", "admin"}
-teacher = st.session_state.user_role == "teacher"
+user_role = st.session_state.get("user_role", "")
+username = st.session_state.get("username", "")
+if not st.session_state.get("authenticated") or not user_role:
+    st.stop()
+developer = user_role == "developer"
+principal = developer or user_role in {"principal", "admin"}
+teacher = user_role == "teacher"
 staff_record = st.session_state.get("staff_record") or {}
-sidebar_label = staff_record.get("full_name") or st.session_state.username
-if teacher and staff_record:
-    sidebar_label = f"{staff_record.get('full_name', st.session_state.username)}"
+sidebar_label = staff_record.get("full_name") or username or "User"
 st.sidebar.text(sidebar_label)
-st.sidebar.markdown(f":{dict(admin='green', principal='orange', developer='violet', teacher='blue', staff='blue').get(st.session_state.user_role, 'blue')}-badge[{st.session_state.user_role.title()}]")
+st.sidebar.markdown(f":{dict(admin='green', principal='orange', developer='violet', teacher='blue', staff='blue').get(user_role, 'blue')}-badge[{user_role.title()}]")
 if teacher and staff_record:
     with st.sidebar.expander("🔑 Change PIN"):
         with st.form("change-pin"):
