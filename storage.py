@@ -123,7 +123,7 @@ def _coerce_staff_member(staff_member: dict[str, Any], *, preserve_created_at: b
     record.update({k: v for k, v in staff_member.items() if k in STAFF_LOGINS_HEADERS})
     if not record.get("staff_id"):
         record["staff_id"] = str(staff_member.get("staff_id") or staff_member.get("username") or "").strip()
-    record["username"] = str(record.get("username") or "").strip()
+    record["username"] = str(record.get("username") or "").strip().lower()
     record["full_name"] = str(record.get("full_name") or "").strip()
     record["pin_hash"] = str(record.get("pin_hash") or "").strip()
     record["must_change_pin"] = _normalize_bool(record.get("must_change_pin", True))

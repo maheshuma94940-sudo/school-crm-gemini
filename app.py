@@ -76,15 +76,16 @@ def login():
                 user = st.text_input("Username", disabled=bool(remaining))
                 secret = st.text_input("Password / PIN", type="password", disabled=bool(remaining))
                 if st.form_submit_button("Sign in", type="primary", disabled=bool(remaining)) and not remaining:
+                    user_norm = user.strip().lower()
                     for role, (expected, password) in accounts.items():
-                        user_ok = hmac.compare_digest(user.encode(), expected.encode())
+                        user_ok = hmac.compare_digest(user_norm.encode(), expected.strip().lower().encode())
                         pass_ok = hmac.compare_digest(secret.encode(), password.encode())
                         if user_ok and pass_ok:
                             st.session_state.clear()
-                            st.session_state.update(authenticated=True, username=expected, user_role=role, tenant=tenant)
+                            st.session_state.update(authenticated=True, username=expected.strip().lower(), user_role=role, tenant=tenant)
                             st.rerun()
                     staff_records = staff_repo.load_staff_logins()
-                    ok, staff_record, message = authenticate_staff(user, secret, staff_records, st.session_state.setdefault("failed_staff_attempts", {}))
+                    ok, staff_record, message = authenticate_staff(user_norm, secret, staff_records, st.session_state.setdefault("failed_staff_attempts", {}))
                     if ok and staff_record:
                         st.session_state.clear()
                         st.session_state.update(
@@ -115,18 +116,20 @@ staff_record = st.session_state.get("staff_record") or {}
 sidebar_label = staff_record.get("full_name") or username or "User"
 st.sidebar.text(sidebar_label)
 st.sidebar.markdown(f":{dict(admin='green', principal='orange', developer='violet', teacher='blue', staff='blue').get(user_role, 'blue')}-badge[{user_role.title()}]")
+must_change_pin_flag = teacher and staff_record and str(staff_record.get("must_change_pin", "")).strip().lower() in {"1", "true", "yes", "y", "on"}
 if teacher and staff_record:
     with st.sidebar.expander("🔑 Change PIN"):
         with st.form("change-pin"):
             current_pin = st.text_input("Current PIN", type="password")
-            new_pin = st.text_input("New 4–6 digit PIN", type="password")
-            confirm_pin = st.text_input("Confirm new PIN", type="password")
+            new_pin = st.text_input("New 6-digit PIN", type="password")
+            confirm_pin = st.text_input("Confirm new 6-digit PIN", type="password")
             if st.form_submit_button("Update PIN"):
                 try:
                     pin_hash, must_change_pin = change_staff_pin(current_pin, new_pin, confirm_pin, staff_record)
                     updated = staff_repo.update_staff_member(staff_record["staff_id"], {"pin_hash": pin_hash, "must_change_pin": must_change_pin})
                     st.session_state.staff_record = updated
                     st.success("PIN updated successfully.")
+                    st.rerun()
                 except Exception as error:
                     st.error(str(error))
 if developer:
@@ -137,6 +140,23 @@ if developer:
 if st.sidebar.button("Sign out"):
     st.session_state.clear()
     st.rerun()
+if must_change_pin_flag:
+    st.title("Mandatory PIN Change")
+    st.warning("For security, please change your temporary 6-digit PIN before accessing any module.")
+    with st.form("forced-change-pin"):
+        cur_pin = st.text_input("Current Temporary PIN", type="password")
+        new_pin_f = st.text_input("New 6-digit PIN", type="password")
+        confirm_pin_f = st.text_input("Confirm new 6-digit PIN", type="password")
+        if st.form_submit_button("Update PIN & Continue", type="primary"):
+            try:
+                pin_hash, must_change_pin = change_staff_pin(cur_pin, new_pin_f, confirm_pin_f, staff_record)
+                updated = staff_repo.update_staff_member(staff_record["staff_id"], {"pin_hash": pin_hash, "must_change_pin": must_change_pin})
+                st.session_state.staff_record = updated
+                st.success("PIN updated successfully!")
+                st.rerun()
+            except Exception as error:
+                st.error(str(error))
+    st.stop()
 try:
     register, warning = connect(settings, "staff" if st.session_state.user_role == "admin" else st.session_state.user_role)
     brand = register.school_settings(settings.get("SCHOOL_NAME"))
@@ -265,7 +285,8 @@ st.html(f"""<style>
 padding:1.2rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}}
 .school-banner b {{font-size:1.45rem}} .year-pill {{margin-left:auto;background:{accent};color:#151515;
 border-radius:24px;padding:.3rem .8rem}}
-[data-testid=stMetric] {{border-left:4px solid #4772ab;background:#edf3fa;color:#16283a;padding:.7rem;border-radius:8px}}
+[data-testid=stMetric] {{border-left:4px solid #4772ab;background:#edf3fa;color:#16283a !important;padding:.7rem;border-radius:8px}}
+[data-testid=stMetric] [data-testid=stMetricLabel], [data-testid=stMetric] [data-testid=stMetricLabel] *, [data-testid=stMetric] [data-testid=stMetricValue], [data-testid=stMetric] [data-testid=stMetricValue] *, [data-testid=stMetric] [data-testid=stMetricDelta], [data-testid=stMetric] [data-testid=stMetricDelta] * {{color:#16283a !important}}
 [data-testid=stColumn]:nth-child(2) [data-testid=stMetric] {{border-color:#318365;background:#edf7f2}}
 [data-testid=stColumn]:nth-child(3) [data-testid=stMetric] {{border-color:#c58832;background:#fff6e8}}
 </style><header class="school-banner">{logo}<div><b>{escape(school_name)}</b><br>

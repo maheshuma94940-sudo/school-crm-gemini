@@ -15,7 +15,7 @@ def _staff(username="teacher1", role="staff", classes="10-A, 10-B", subjects="Ma
         "staff_id": "S-1",
         "username": username,
         "full_name": "Teacher One",
-        "pin_hash": hash_pin("1234"),
+        "pin_hash": hash_pin("123456"),
         "role": role,
         "assigned_classes": classes,
         "assigned_subjects": subjects,
@@ -33,10 +33,18 @@ def test_pin_hashing_and_verification():
     assert not verify_pin("123457", pin_hash)
 
 
-@pytest.mark.parametrize("pin", ["12", "abcd", "1234567"])
+@pytest.mark.parametrize("pin", ["12", "1234", "12345", "abcdef", "1234567"])
 def test_hash_pin_rejects_invalid_pin_formats(pin):
     with pytest.raises(ValueError):
         hash_pin(pin)
+
+
+def test_authenticate_staff_is_case_insensitive_for_username():
+    staff = [_staff(username="rudra")]
+    ok, user, _ = authenticate_staff("Rudra", "123456", staff, {})
+    assert ok and user["username"] == "rudra"
+    ok_upper, _, _ = authenticate_staff("  RUDRA  ", "123456", staff, {})
+    assert ok_upper
 
 
 def test_authenticate_staff_locks_after_five_wrong_attempts(monkeypatch):
@@ -46,20 +54,20 @@ def test_authenticate_staff_locks_after_five_wrong_attempts(monkeypatch):
     monkeypatch.setattr(time, "time", lambda: now[0])
 
     for _ in range(5):
-        ok, user, message = authenticate_staff("teacher1", "0000", staff, failed_attempts)
+        ok, user, message = authenticate_staff("teacher1", "000000", staff, failed_attempts)
     assert not ok and user is None
     assert "locked" in message.lower()
-    ok, user, message = authenticate_staff("teacher1", "1234", staff, failed_attempts)
+    ok, user, message = authenticate_staff("teacher1", "123456", staff, failed_attempts)
     assert not ok and user is None
     assert "locked" in message.lower()
     now[0] += 61
-    ok, user, message = authenticate_staff("teacher1", "1234", staff, failed_attempts)
+    ok, user, message = authenticate_staff("teacher1", "123456", staff, failed_attempts)
     assert ok and user["username"] == "teacher1"
 
 
 def test_revoked_staff_is_rejected():
     staff = [_staff(status="Revoked")]
-    ok, user, message = authenticate_staff("teacher1", "1234", staff, {})
+    ok, user, message = authenticate_staff("teacher1", "123456", staff, {})
     assert not ok
     assert user is None
     assert "not active" in message.lower()
@@ -69,9 +77,9 @@ def test_duplicate_username_prevention_and_staff_update_revoke():
     repo = InMemoryStorage()
     repo.save_staff_member({
         "staff_id": "S-1",
-        "username": "teacher1",
+        "username": "Rudra",
         "full_name": "Teacher One",
-        "pin_hash": hash_pin("1234"),
+        "pin_hash": hash_pin("123456"),
         "role": "Teacher",
         "assigned_classes": ["10-A"],
         "assigned_subjects": ["Maths"],
@@ -81,6 +89,7 @@ def test_duplicate_username_prevention_and_staff_update_revoke():
     })
     repo.update_staff_member("S-1", {"assigned_classes": ["10-B"], "read_all_classes": True, "status": "Revoked"})
     updated = repo.load_staff_logins()[0]
+    assert updated["username"] == "rudra"
     assert updated["assigned_classes"] == "10-B"
     assert updated["read_all_classes"] is True
     assert updated["status"] == "Revoked"
@@ -119,16 +128,16 @@ def test_phone_masking():
 
 def test_change_staff_pin_valid_change():
     record = _staff()
-    pin_hash, must_change_pin = change_staff_pin("1234", "5678", "5678", record)
-    assert verify_pin("5678", pin_hash)
+    pin_hash, must_change_pin = change_staff_pin("123456", "654321", "654321", record)
+    assert verify_pin("654321", pin_hash)
     assert must_change_pin is False
 
 
 @pytest.mark.parametrize("current_pin,new_pin,confirm_pin,message", [
-    ("0000", "5678", "5678", "current pin"),
-    ("1234", "56", "56", "4 to 6"),
-    ("1234", "5678", "5679", "do not match"),
-    ("1234", "1234", "1234", "differ"),
+    ("000000", "654321", "654321", "current pin"),
+    ("123456", "1234", "1234", "exactly 6"),
+    ("123456", "654321", "654322", "do not match"),
+    ("123456", "123456", "123456", "differ"),
 ])
 def test_change_staff_pin_validation_errors(current_pin, new_pin, confirm_pin, message):
     record = _staff()

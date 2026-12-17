@@ -334,85 +334,86 @@ def render(register, students, brand, username, tenant):
         a, b, c, d, e = st.columns(5)
         exam_name = a.selectbox("Exam Name", exam_options(records), key="entry-exam")
         class_options = [grade for grade in grades if grade != "All"]
-        if not class_options:
-            st.info("Add students in Fee Management before entering marks.")
-            return
-        grade = b.selectbox("Class", class_options, key="entry-class")
-        class_students = [student for student in students if student["grade"] == str(grade)]
-        sections = sorted({student["section"] for student in class_students if student["section"]})
-        if not sections:
-            st.info("No sections are available for this class.")
-            return
-        section = c.selectbox("Section", sections, key="entry-section")
-        writable_subjects = writable_subjects_for_user(current_user, f"{grade}-{section}", subject_options(records))
-        if not writable_subjects:
-            st.info("🔒 View-Only Access for this class")
-            return
-        if st.session_state.pop("_clear_custom_subject", False):
-            st.session_state["entry-custom-subject"] = ""
-        if "_next_entry_subject" in st.session_state:
-            next_subj = st.session_state.pop("_next_entry_subject")
-            if next_subj in writable_subjects:
-                st.session_state["entry-subject"] = next_subj
-        subject = d.selectbox("Subject", writable_subjects, key="entry-subject")
-        if len(writable_subjects) < len(subject_options(records)):
-            st.caption(f"Write Access: {', '.join(writable_subjects)} | Other subjects view-only in Student 360°")
-        locked_exams = register.load_locked_exams() if hasattr(register, "load_locked_exams") else []
-        if is_exam_locked(locked_exams, academic_year, exam_name) and current_role == "teacher":
-            st.error("🔒 This exam is locked by Principal (Read-Only)")
-            st.dataframe(pd.DataFrame(editor_rows), hide_index=True, use_container_width=True)
-            return
-        custom_subject = st.text_input(
-            "Or enter a new subject (e.g., EVS, Computer Science)",
-            placeholder="Leave blank to use selected subject",
-            key="entry-custom-subject",
-        ).strip()
-        st.caption("Type a new subject name above, enter marks below, and click Save Class Marks to add it to this class.")
-        if custom_subject:
-            subject = custom_subject
-            st.info(f"✨ Entering marks under new subject **{custom_subject}** (clear the box above to use the Subject dropdown).")
-        max_marks = e.number_input("Max Marks", min_value=1.0, value=float(_default_max_marks(exam_name)), step=1.0,
-                                   key=f"entry-max-{exam_name}")
-        roster = [student for student in class_students if student["section"] == section]
-        existing = {
-            record["student_id"]: record for record in records
-            if record.get("academic_year") == academic_year and record.get("exam_name") == exam_name
-            and record.get("subject") == subject
-        }
-        editor_rows = [{
-            "Student_ID": student["student_id"],
-            "Student Name": student["name"],
-            "Roll No": student["roll"],
-            "Marks_Obtained": existing.get(student["student_id"], {}).get("marks_obtained", ""),
-        } for student in sorted(roster, key=lambda student: int(student["roll"]))]
-        edited = st.data_editor(
-            pd.DataFrame(editor_rows), hide_index=True, use_container_width=True,
-            disabled=["Student_ID", "Student Name", "Roll No"],
-            column_config={"Marks_Obtained": st.column_config.NumberColumn("Marks Obtained", min_value=0.0,
-                                                                             max_value=float(max_marks), step=1.0)},
-            key=f"marks-editor-{academic_year}-{exam_name}-{grade}-{section}-{subject}",
-        )
-        if st.button("Save Class Marks", type="primary"):
-            try:
-                batch = build_class_mark_records(
-                    edited.to_dict("records"), academic_year=academic_year, exam_name=exam_name,
-                    subject=subject, max_marks=max_marks, updated_by=username,
-                )
-                if not batch:
-                    st.warning("Enter at least one mark before saving.")
-                else:
-                    st.success(register.save_exam_marks(batch))
-                    if custom_subject:
-                        st.session_state["_clear_custom_subject"] = True
-                        st.session_state["_next_entry_subject"] = subject
-                    st.rerun()
-            except (TypeError, ValueError) as error:
-                st.error(str(error))
-            except Exception as error:
-                logger.log_event("ERROR", "academics", "Could not save class marks.", error_obj=error,
-                                 context=(f"tenant={tenant}; exam={exam_name}; class={grade}; section={section}; "
-                                          f"exception={type(error).__name__}: {error}"))
-                st.error("Could not save marks. Check the connection and try again.")
+        def _render_bulk_entry_body():
+            if not class_options:
+                st.info("Add students in Fee Management before entering marks.")
+                return
+            grade = b.selectbox("Class", class_options, key="entry-class")
+            class_students = [student for student in students if student["grade"] == str(grade)]
+            sections = sorted({student["section"] for student in class_students if student["section"]})
+            if not sections:
+                st.info("No sections are available for this class.")
+                return
+            section = c.selectbox("Section", sections, key="entry-section")
+            writable_subjects = writable_subjects_for_user(current_user, f"{grade}-{section}", subject_options(records))
+            if not writable_subjects:
+                st.info("🔒 View-Only Access for this class")
+                return
+            if st.session_state.pop("_clear_custom_subject", False):
+                st.session_state["entry-custom-subject"] = ""
+            if "_next_entry_subject" in st.session_state:
+                next_subj = st.session_state.pop("_next_entry_subject")
+                if next_subj in writable_subjects:
+                    st.session_state["entry-subject"] = next_subj
+            subject = d.selectbox("Subject", writable_subjects, key="entry-subject")
+            if len(writable_subjects) < len(subject_options(records)):
+                st.caption(f"Write Access: {', '.join(writable_subjects)} | Other subjects view-only in Student 360°")
+            locked_exams = register.load_locked_exams() if hasattr(register, "load_locked_exams") else []
+            if is_exam_locked(locked_exams, academic_year, exam_name) and current_role == "teacher":
+                st.error("🔒 This exam is locked by Principal (Read-Only)")
+                return
+            custom_subject = st.text_input(
+                "Or enter a new subject (e.g., EVS, Computer Science)",
+                placeholder="Leave blank to use selected subject",
+                key="entry-custom-subject",
+            ).strip()
+            st.caption("Type a new subject name above, enter marks below, and click Save Class Marks to add it to this class.")
+            if custom_subject:
+                subject = custom_subject
+                st.info(f"✨ Entering marks under new subject **{custom_subject}** (clear the box above to use the Subject dropdown).")
+            max_marks = e.number_input("Max Marks", min_value=1.0, value=float(_default_max_marks(exam_name)), step=1.0,
+                                       key=f"entry-max-{exam_name}")
+            roster = [student for student in class_students if student["section"] == section]
+            existing = {
+                record["student_id"]: record for record in records
+                if record.get("academic_year") == academic_year and record.get("exam_name") == exam_name
+                and record.get("subject") == subject
+            }
+            editor_rows = [{
+                "Student_ID": student["student_id"],
+                "Student Name": student["name"],
+                "Roll No": student["roll"],
+                "Marks_Obtained": existing.get(student["student_id"], {}).get("marks_obtained", ""),
+            } for student in sorted(roster, key=lambda student: int(student["roll"]))]
+            edited = st.data_editor(
+                pd.DataFrame(editor_rows), hide_index=True, use_container_width=True,
+                disabled=["Student_ID", "Student Name", "Roll No"],
+                column_config={"Marks_Obtained": st.column_config.NumberColumn("Marks Obtained", min_value=0.0,
+                                                                                 max_value=float(max_marks), step=1.0)},
+                key=f"marks-editor-{academic_year}-{exam_name}-{grade}-{section}-{subject}",
+            )
+            if st.button("Save Class Marks", type="primary"):
+                try:
+                    batch = build_class_mark_records(
+                        edited.to_dict("records"), academic_year=academic_year, exam_name=exam_name,
+                        subject=subject, max_marks=max_marks, updated_by=username,
+                    )
+                    if not batch:
+                        st.warning("Enter at least one mark before saving.")
+                    else:
+                        st.success(register.save_exam_marks(batch))
+                        if custom_subject:
+                            st.session_state["_clear_custom_subject"] = True
+                            st.session_state["_next_entry_subject"] = subject
+                        st.rerun()
+                except (TypeError, ValueError) as error:
+                    st.error(str(error))
+                except Exception as error:
+                    logger.log_event("ERROR", "academics", "Could not save class marks.", error_obj=error,
+                                     context=(f"tenant={tenant}; exam={exam_name}; class={grade}; section={section}; "
+                                              f"exception={type(error).__name__}: {error}"))
+                    st.error("Could not save marks. Check the connection and try again.")
+        _render_bulk_entry_body()
 
         if current_role in {"admin", "developer"}:
             custom_list = [s for s in subject_options(records) if s not in STANDARD_SUBJECT_ORDER]
