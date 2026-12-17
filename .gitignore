@@ -1,0 +1,8 @@
+.env
+.streamlit/secrets.toml
+*.json
+students_data.csv*
+students_data.*.csv
+*.lock
+.venv/
+__pycache__/

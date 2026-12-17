@@ -1,0 +1,11 @@
+streamlit==1.46.1
+gspread==6.2.1
+google-auth==2.40.3
+python-dotenv==1.1.1
+langchain==1.5.0
+langchain-core==1.8.1
+langchain-openai==1.8.0
+langchain-google-genai==3.2.0
+openpyxl==3.1.5
+requests
+pytest
