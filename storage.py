@@ -141,25 +141,51 @@ def _backend_name() -> str:
     return os.getenv("DATA_BACKEND") or os.getenv("STORAGE_BACKEND") or "gsheets"
 
 
+_CACHE_TTL_SECONDS = 60.0
+_REPO_CACHE: dict[tuple[str, str], "GoogleSheetsAdapter"] = {}
+
+
+def _is_quota_error(error: Exception) -> bool:
+    text = str(error).lower()
+    return "429" in text or "quota exceeded" in text or "rate limit" in text
+
+
+def _retry_429(fn, *args, **kwargs):
+    import time as _time
+
+    delay = 1.0
+    for attempt in range(4):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as error:
+            if not _is_quota_error(error) or attempt == 3:
+                raise
+            _time.sleep(delay)
+            delay *= 2
+
+
 class GoogleSheetsAdapter(StorageRepository):
     def __init__(self, config: dict[str, Any] | None = None):
         self.config = config or {}
         self._staff_cache: list[dict[str, Any]] | None = None
+        self._staff_cache_at: float = 0.0
         self._exam_locks_cache: list[dict[str, Any]] | None = None
+        self._exam_locks_cache_at: float = 0.0
+        self._book_cache = None
         self._worksheet = None
+        self._exam_locks_ws = None
 
     @property
     def label(self) -> str:
         return "Google Sheets"
 
     def _book(self):
+        if self._book_cache is not None:
+            return self._book_cache
         import gspread
 
         key = self.config.get("GOOGLE_SERVICE_ACCOUNT_JSON") or self.config.get("gcp_service_account")
-        if hasattr(key, "get"):
-            creds = key
-        else:
-            creds = key
+        creds = key
         if hasattr(creds, "read"):
             creds = creds.read()
         if not creds:
@@ -168,42 +194,59 @@ class GoogleSheetsAdapter(StorageRepository):
             creds = creds.decode("utf-8")
         info = dict(creds) if hasattr(creds, "items") else __import__("json").loads(creds)
         client = gspread.service_account_from_dict(info)
-        return client.open_by_key(self.config["SHEET_ID"])
+        self._book_cache = _retry_429(client.open_by_key, self.config["SHEET_ID"])
+        return self._book_cache
 
     def _staff_sheet(self):
         if self._worksheet is not None:
             return self._worksheet
         book = self._book()
         try:
-            sheet = book.worksheet("Staff_Logins")
-        except Exception:
-            sheet = book.add_worksheet(title="Staff_Logins", rows=1000, cols=len(STAFF_LOGINS_HEADERS))
-            sheet.update("A1", [STAFF_LOGINS_HEADERS])
+            sheet = _retry_429(book.worksheet, "Staff_Logins")
+        except Exception as error:
+            if _is_quota_error(error):
+                raise
+            sheet = _retry_429(book.add_worksheet, title="Staff_Logins", rows=1000, cols=len(STAFF_LOGINS_HEADERS))
+            _retry_429(sheet.update, "A1", [STAFF_LOGINS_HEADERS])
         self._worksheet = sheet
         return sheet
 
     def _exam_locks_sheet(self):
+        if self._exam_locks_ws is not None:
+            return self._exam_locks_ws
         book = self._book()
         try:
-            sheet = book.worksheet("Exam_Locks")
-        except Exception:
-            sheet = book.add_worksheet(title="Exam_Locks", rows=1000, cols=len(EXAM_LOCKS_HEADERS))
-            sheet.update("A1", [EXAM_LOCKS_HEADERS])
+            sheet = _retry_429(book.worksheet, "Exam_Locks")
+        except Exception as error:
+            if _is_quota_error(error):
+                raise
+            sheet = _retry_429(book.add_worksheet, title="Exam_Locks", rows=1000, cols=len(EXAM_LOCKS_HEADERS))
+            _retry_429(sheet.update, "A1", [EXAM_LOCKS_HEADERS])
+        self._exam_locks_ws = sheet
         return sheet
 
     def load_staff_logins(self) -> list[dict[str, Any]]:
-        if self._staff_cache is not None:
+        import time as _time
+
+        now = _time.monotonic()
+        if self._staff_cache is not None and (now - self._staff_cache_at) < _CACHE_TTL_SECONDS:
             return copy.deepcopy(self._staff_cache)
-        rows = self._staff_sheet().get_all_records(default_blank="")
+        rows = _retry_429(self._staff_sheet().get_all_records, default_blank="")
         self._staff_cache = [_coerce_staff_member(row, preserve_created_at=True) for row in rows]
+        self._staff_cache_at = now
         return copy.deepcopy(self._staff_cache)
 
     def save_staff_member(self, staff_member: dict[str, Any]) -> dict[str, Any]:
         record = _coerce_staff_member(staff_member)
         rows = self.load_staff_logins()
         rows.append(record)
-        self._staff_sheet().update("A1", [STAFF_LOGINS_HEADERS, *[[row.get(column, "") for column in STAFF_LOGINS_HEADERS] for row in rows]])
+        _retry_429(
+            self._staff_sheet().update,
+            "A1",
+            [STAFF_LOGINS_HEADERS, *[[row.get(column, "") for column in STAFF_LOGINS_HEADERS] for row in rows]],
+        )
         self._staff_cache = None
+        self._staff_cache_at = 0.0
         return copy.deepcopy(record)
 
     def update_staff_member(self, staff_id: str, updates: dict[str, Any]) -> dict[str, Any]:
@@ -212,21 +255,30 @@ class GoogleSheetsAdapter(StorageRepository):
             if str(record.get("staff_id")) == str(staff_id):
                 merged = _coerce_staff_member({**record, **updates}, preserve_created_at=True)
                 rows[index] = merged
-                self._staff_sheet().update("A1", [STAFF_LOGINS_HEADERS, *[[row.get(column, "") for column in STAFF_LOGINS_HEADERS] for row in rows]])
+                _retry_429(
+                    self._staff_sheet().update,
+                    "A1",
+                    [STAFF_LOGINS_HEADERS, *[[row.get(column, "") for column in STAFF_LOGINS_HEADERS] for row in rows]],
+                )
                 self._staff_cache = None
+                self._staff_cache_at = 0.0
                 return copy.deepcopy(merged)
         raise KeyError(f"Unknown staff_id: {staff_id}")
 
     def load_locked_exams(self) -> list[dict[str, Any]]:
-        if self._exam_locks_cache is not None:
+        import time as _time
+
+        now = _time.monotonic()
+        if self._exam_locks_cache is not None and (now - self._exam_locks_cache_at) < _CACHE_TTL_SECONDS:
             return copy.deepcopy(self._exam_locks_cache)
-        rows = self._exam_locks_sheet().get_all_records(default_blank="")
+        rows = _retry_429(self._exam_locks_sheet().get_all_records, default_blank="")
         self._exam_locks_cache = [
             {"academic_year": str(row.get("academic_year", "")).strip(), "exam_name": str(row.get("exam_name", "")).strip(),
              "locked": _normalize_bool(row.get("locked")), "updated_by": str(row.get("updated_by", "")).strip(),
              "updated_at": str(row.get("updated_at", "")).strip()}
             for row in rows
         ]
+        self._exam_locks_cache_at = now
         return copy.deepcopy(self._exam_locks_cache)
 
     def set_exam_locked(self, academic_year: str, exam_name: str, locked: bool, updated_by: str) -> dict[str, Any]:
@@ -245,15 +297,27 @@ class GoogleSheetsAdapter(StorageRepository):
                 break
         else:
             rows.append(record)
-        sheet.update("A1", [EXAM_LOCKS_HEADERS, *[[row.get(column, "") for column in EXAM_LOCKS_HEADERS] for row in rows]])
+        _retry_429(
+            sheet.update,
+            "A1",
+            [EXAM_LOCKS_HEADERS, *[[row.get(column, "") for column in EXAM_LOCKS_HEADERS] for row in rows]],
+        )
         self._exam_locks_cache = None
+        self._exam_locks_cache_at = 0.0
         return copy.deepcopy(record)
 
 
 def get_storage_repository(config: dict[str, Any] | None = None) -> StorageRepository:
     backend = _backend_name().strip().lower()
     if backend == "gsheets":
-        return GoogleSheetsAdapter(config)
+        sheet_id = str((config or {}).get("SHEET_ID", "")).strip()
+        cache_key = (backend, sheet_id)
+        if sheet_id and cache_key in _REPO_CACHE:
+            return _REPO_CACHE[cache_key]
+        repo = GoogleSheetsAdapter(config)
+        if sheet_id:
+            _REPO_CACHE[cache_key] = repo
+        return repo
     if backend == "supabase":
         return InMemoryStorage()
     raise ValueError(f"Unsupported DATA_BACKEND: {backend}")
