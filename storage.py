@@ -30,6 +30,18 @@ STAFF_LOGINS_HEADERS = [
 
 EXAM_LOCKS_HEADERS = ["academic_year", "exam_name", "locked", "updated_by", "updated_at"]
 
+STAFF_ATTENDANCE_HEADERS = [
+    "date",
+    "staff_id",
+    "staff_name",
+    "in_time",
+    "out_time",
+    "source_files",
+    "uploaded_by",
+    "updated_at",
+    "notes",
+]
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -72,15 +84,50 @@ class StorageRepository(abc.ABC):
     def set_exam_locked(self, academic_year: str, exam_name: str, locked: bool, updated_by: str) -> dict[str, Any]:
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def load_staff_attendance(self) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def upsert_staff_attendance(self, records: list[dict[str, Any]]) -> int:
+        raise NotImplementedError
+
+
+def _merge_attendance_row(existing: dict[str, Any] | None, incoming: dict[str, Any]) -> dict[str, Any]:
+    row = {key: "" for key in STAFF_ATTENDANCE_HEADERS}
+    if existing:
+        row.update({k: existing.get(k, "") for k in STAFF_ATTENDANCE_HEADERS})
+    row["date"] = str(incoming.get("date") or row.get("date") or "").strip()
+    row["staff_id"] = str(incoming.get("staff_id") or row.get("staff_id") or "").strip().upper()
+    new_name = str(incoming.get("staff_name") or "").strip()
+    if new_name:
+        row["staff_name"] = new_name
+    elif not row.get("staff_name"):
+        row["staff_name"] = row["staff_id"]
+    in_cands = [t for t in (str(row.get("in_time") or "").strip(), str(incoming.get("in_time") or "").strip()) if t]
+    out_cands = [t for t in (str(row.get("out_time") or "").strip(), str(incoming.get("out_time") or "").strip()) if t]
+    row["in_time"] = min(in_cands) if in_cands else ""
+    row["out_time"] = max(out_cands) if out_cands else ""
+    sources = [s.strip() for s in f"{row.get('source_files', '')}, {incoming.get('source_files', '')}".split(",") if s.strip()]
+    row["source_files"] = ", ".join(dict.fromkeys(sources))
+    if incoming.get("uploaded_by"):
+        row["uploaded_by"] = str(incoming["uploaded_by"]).strip()
+    if incoming.get("notes"):
+        row["notes"] = str(incoming["notes"]).strip()
+    row["updated_at"] = _now_iso()
+    return row
+
 
 @dataclass
 class InMemoryStorage(StorageRepository):
     staff_logins: list[dict[str, Any]] | None = None
     exam_locks: list[dict[str, Any]] | None = None
+    staff_attendance: list[dict[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         self.staff_logins = list(self.staff_logins or [])
         self.exam_locks = list(self.exam_locks or [])
+        self.staff_attendance = list(self.staff_attendance or [])
 
     def load_staff_logins(self) -> list[dict[str, Any]]:
         return copy.deepcopy(self.staff_logins)
@@ -116,6 +163,19 @@ class InMemoryStorage(StorageRepository):
                 return copy.deepcopy(record)
         self.exam_locks.append(record)
         return copy.deepcopy(record)
+
+    def load_staff_attendance(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.staff_attendance)
+
+    def upsert_staff_attendance(self, records: list[dict[str, Any]]) -> int:
+        by_key = {(str(r.get("date", "")).strip(), str(r.get("staff_id", "")).strip().upper()): r for r in self.staff_attendance}
+        for incoming in records:
+            key = (str(incoming.get("date", "")).strip(), str(incoming.get("staff_id", "")).strip().upper())
+            if not key[0] or not key[1]:
+                continue
+            by_key[key] = _merge_attendance_row(by_key.get(key), incoming)
+        self.staff_attendance = sorted(by_key.values(), key=lambda r: (r["date"], r["staff_id"]))
+        return len(records)
 
 
 def _coerce_staff_member(staff_member: dict[str, Any], *, preserve_created_at: bool = False) -> dict[str, Any]:
@@ -171,9 +231,12 @@ class GoogleSheetsAdapter(StorageRepository):
         self._staff_cache_at: float = 0.0
         self._exam_locks_cache: list[dict[str, Any]] | None = None
         self._exam_locks_cache_at: float = 0.0
+        self._attendance_cache: list[dict[str, Any]] | None = None
+        self._attendance_cache_at: float = 0.0
         self._book_cache = None
         self._worksheet = None
         self._exam_locks_ws = None
+        self._attendance_ws = None
 
     @property
     def label(self) -> str:
@@ -305,6 +368,54 @@ class GoogleSheetsAdapter(StorageRepository):
         self._exam_locks_cache = None
         self._exam_locks_cache_at = 0.0
         return copy.deepcopy(record)
+
+    def _attendance_sheet(self):
+        if self._attendance_ws is not None:
+            return self._attendance_ws
+        book = self._book()
+        try:
+            sheet = _retry_429(book.worksheet, "Staff_Attendance")
+        except Exception as error:
+            if _is_quota_error(error):
+                raise
+            sheet = _retry_429(book.add_worksheet, title="Staff_Attendance", rows=5000, cols=len(STAFF_ATTENDANCE_HEADERS))
+            _retry_429(sheet.update, "A1", [STAFF_ATTENDANCE_HEADERS])
+        self._attendance_ws = sheet
+        return sheet
+
+    def load_staff_attendance(self) -> list[dict[str, Any]]:
+        import time as _time
+
+        now = _time.monotonic()
+        if self._attendance_cache is not None and (now - self._attendance_cache_at) < _CACHE_TTL_SECONDS:
+            return copy.deepcopy(self._attendance_cache)
+        rows = _retry_429(self._attendance_sheet().get_all_records, default_blank="")
+        self._attendance_cache = [
+            {column: str(row.get(column, "")).strip() for column in STAFF_ATTENDANCE_HEADERS}
+            for row in rows
+            if str(row.get("date", "")).strip() and str(row.get("staff_id", "")).strip()
+        ]
+        self._attendance_cache_at = now
+        return copy.deepcopy(self._attendance_cache)
+
+    def upsert_staff_attendance(self, records: list[dict[str, Any]]) -> int:
+        sheet = self._attendance_sheet()
+        existing_rows = self.load_staff_attendance()
+        by_key = {(str(r.get("date", "")).strip(), str(r.get("staff_id", "")).strip().upper()): r for r in existing_rows}
+        for incoming in records:
+            key = (str(incoming.get("date", "")).strip(), str(incoming.get("staff_id", "")).strip().upper())
+            if not key[0] or not key[1]:
+                continue
+            by_key[key] = _merge_attendance_row(by_key.get(key), incoming)
+        merged = sorted(by_key.values(), key=lambda r: (r["date"], r["staff_id"]))
+        _retry_429(
+            sheet.update,
+            "A1",
+            [STAFF_ATTENDANCE_HEADERS, *[[row.get(column, "") for column in STAFF_ATTENDANCE_HEADERS] for row in merged]],
+        )
+        self._attendance_cache = None
+        self._attendance_cache_at = 0.0
+        return len(records)
 
 
 def get_storage_repository(config: dict[str, Any] | None = None) -> StorageRepository:

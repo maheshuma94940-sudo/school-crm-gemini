@@ -163,17 +163,27 @@ try:
     module_options = ["📚 Academics & Exam Analytics"] if teacher else ["💰 Fee Management", "📚 Academics & Exam Analytics"]
     if principal:
         module_options.append("👥 Staff & Access Control")
+        module_options.append("🕒 Staff Attendance")
     if st.session_state.get("active_module") not in module_options:
         st.session_state.active_module = module_options[0]
     module = st.sidebar.radio("Module", module_options, key="active_module")
     if module == "📚 Academics & Exam Analytics":
         from academics import render as render_academics
         try:
-            render_academics(register, register.students(), brand, st.session_state.username, tenant)
+            render_academics(register, register.students(), brand, username, tenant)
         except Exception as error:
             logger.log_event("ERROR", "app", "Could not open the Academics module.", error_obj=error,
                              context=f"tenant={tenant}")
             st.error("Could not open Academics & Exam Analytics. Check the register and reload.")
+        st.stop()
+    if module == "🕒 Staff Attendance" and principal:
+        from attendance import render as render_attendance
+        try:
+            render_attendance(staff_repo, user_role, username, tenant, brand)
+        except Exception as error:
+            logger.log_event("ERROR", "app", "Could not open Staff Attendance.", error_obj=error,
+                             context=f"tenant={tenant}; exception={type(error).__name__}: {error}")
+            st.error(f"Could not open Staff Attendance: {type(error).__name__}: {error}")
         st.stop()
     if module == "👥 Staff & Access Control" and principal:
         st.title("Staff & Access Control")
