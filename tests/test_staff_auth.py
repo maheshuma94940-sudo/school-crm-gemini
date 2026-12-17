@@ -114,7 +114,7 @@ def test_admin_principal_developer_have_full_visibility_and_write_access():
 
 
 def test_phone_masking():
-    assert mask_phone("9494079209") == "94940*****"
+    assert mask_phone("9494079209") == "Hidden"
 
 
 def test_change_staff_pin_valid_change():

@@ -376,4 +376,4 @@ def test_exam_lock_helper_distinguishes_locked_and_unlocked():
 
 
 def test_mask_phone_keeps_teacher_parent_contact_private():
-    assert mask_phone("9494079209") == "94940*****"
+    assert mask_phone("9494079209") == "Hidden"

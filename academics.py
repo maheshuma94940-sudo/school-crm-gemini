@@ -309,7 +309,7 @@ def render(register, students, brand, username, tenant):
         st.subheader("Students below cutoff")
         if below:
             frame = pd.DataFrame(below)
-            if not frame.empty:
+            if not frame.empty and current_role != "teacher":
                 frame["WhatsApp Alert"] = frame.apply(
                     lambda row: build_whatsapp_link(
                         row["Parent Phone"],
@@ -322,10 +322,11 @@ def render(register, students, brand, username, tenant):
             if current_role == "teacher":
                 frame["Parent Phone"] = frame["Parent Phone"].map(mask_phone)
             st.dataframe(frame, hide_index=True, use_container_width=True)
-            st.download_button(
-                "Download teacher review CSV", frame.to_csv(index=False).encode("utf-8-sig"),
-                file_name=f"{exam_name}-{subject}-below-cutoff.csv", mime="text/csv",
-            )
+            if current_role != "teacher":
+                st.download_button(
+                    "Download teacher review CSV", frame.to_csv(index=False).encode("utf-8-sig"),
+                    file_name=f"{exam_name}-{subject}-below-cutoff.csv", mime="text/csv",
+                )
         else:
             st.info("No evaluated students are below this cutoff for the selected filters.")
 
@@ -369,7 +370,7 @@ def render(register, students, brand, username, tenant):
         st.caption("Type a new subject name above, enter marks below, and click Save Class Marks to add it to this class.")
         if custom_subject:
             subject = custom_subject
-            st.info(f"?? Entering marks under new subject **{custom_subject}** (clear the box above to use the Subject dropdown).")
+            st.info(f"✨ Entering marks under new subject **{custom_subject}** (clear the box above to use the Subject dropdown).")
         max_marks = e.number_input("Max Marks", min_value=1.0, value=float(_default_max_marks(exam_name)), step=1.0,
                                    key=f"entry-max-{exam_name}")
         roster = [student for student in class_students if student["section"] == section]
@@ -415,7 +416,7 @@ def render(register, students, brand, username, tenant):
 
         if current_role in {"admin", "developer"}:
             custom_list = [s for s in subject_options(records) if s not in STANDARD_SUBJECT_ORDER]
-            with st.expander("??? Manage Custom Subjects (Admin / Developer)", expanded=False):
+            with st.expander("🛠️ Manage Custom Subjects (Admin / Developer)", expanded=False):
                 if not custom_list:
                     st.caption("No custom subjects added yet.")
                 else:
@@ -423,7 +424,7 @@ def render(register, students, brand, username, tenant):
                     col_ren, col_del = st.columns(2)
                     with col_ren:
                         renamed_val = st.text_input("Rename to", value=target_custom, key="rename-custom-val").strip()
-                        if st.button("?? Rename Subject", key="btn-rename-subj"):
+                        if st.button("✏️ Rename Subject", key="btn-rename-subj"):
                             if hasattr(register, "rename_exam_subject"):
                                 try:
                                     st.success(register.rename_exam_subject(target_custom, renamed_val, updated_by=username))
@@ -432,7 +433,7 @@ def render(register, students, brand, username, tenant):
                                     st.error(str(err))
                     with col_del:
                         confirm_del = st.checkbox(f"Confirm deleting '{target_custom}' and all its marks", key="confirm-del-subj")
-                        if st.button("??? Delete Subject", key="btn-del-subj", disabled=not confirm_del):
+                        if st.button("🗑️ Delete Subject", key="btn-del-subj", disabled=not confirm_del):
                             if hasattr(register, "delete_exam_subject"):
                                 try:
                                     st.success(register.delete_exam_subject(target_custom))

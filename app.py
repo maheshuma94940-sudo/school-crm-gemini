@@ -40,6 +40,7 @@ elif len(schools) > 1:
 else:
     tenant = next(iter(schools))
 settings = schools[tenant]
+staff_repo = get_storage_repository(settings)
 
 MOBILE_CSS = """
 <style>
@@ -59,7 +60,6 @@ def login():
         st.warning("Configure a complete ADMIN or PRINCIPAL username and password in .env or Streamlit secrets.")
         st.stop()
     account = accounts.get(st.session_state.get("user_role"))
-    staff_repo = get_storage_repository(settings)
     if not st.session_state.get("authenticated"):
         with st.container(border=True):
             st.title("School portal sign in")
@@ -155,80 +155,85 @@ try:
         st.stop()
     if module == "👥 Staff & Access Control" and principal:
         st.title("Staff & Access Control")
-        all_staff = staff_repo.load_staff_logins()
-        all_classes = [f"{row['grade']}-{row['section']}" for row in register.students() if row.get("section")]
-        class_options = sorted(dict.fromkeys(all_classes))
-        from academics import subject_options as _get_subject_options
-        subject_options = sorted(dict.fromkeys(_get_subject_options(register.exam_marks())))
-        st.subheader("Create New Teacher Login")
-        with st.form("create-teacher-login", clear_on_submit=True):
-            full_name = st.text_input("Full Name")
-            username = st.text_input("Username").strip().lower()
-            temp_pin = st.text_input("Temporary PIN", type="password")
-            assigned_classes = st.multiselect("Assigned Classes", [*class_options, "ALL"])
-            assigned_subjects = st.multiselect("Assigned Subjects", [*subject_options, "ALL"])
-            read_all_classes = st.checkbox("Allow Read-Only Access to Other Classes", value=False)
-            if st.form_submit_button("Create Teacher Login", type="primary"):
-                if any(str(row.get("username", "")).strip().lower() == username for row in all_staff):
-                    st.error("Username already exists.")
-                else:
-                    try:
-                        record = staff_repo.save_staff_member({
-                            "staff_id": f"STF-{uuid.uuid4().hex[:8].upper()}",
-                            "username": username,
-                            "full_name": full_name,
-                            "pin_hash": hash_pin(temp_pin),
-                            "must_change_pin": True,
-                            "role": "Teacher",
-                            "assigned_classes": assigned_classes,
-                            "assigned_subjects": assigned_subjects,
-                            "read_all_classes": read_all_classes,
-                            "status": "Active",
-                        })
-                        st.success(f"Created staff login for {record['full_name']}.")
-                    except Exception as error:
-                        st.error(str(error))
-        st.subheader("Manage Existing Staff")
-        if all_staff:
-            st.dataframe(pd.DataFrame([{k: v for k, v in row.items() if k != 'pin_hash'} for row in all_staff]), hide_index=True, use_container_width=True)
-            staff_map = {f"{row['full_name']} · {row['username']} · {row['status']}": row for row in all_staff}
-            selected_staff = st.selectbox("Select staff member", ["Select staff", *staff_map], key="staff-admin-select")
-            if selected_staff != "Select staff":
-                record = staff_map[selected_staff]
-                with st.form(f"edit-staff-{record['staff_id']}"):
-                    edit_classes = st.multiselect("Assigned Classes", [*class_options, "ALL"], default=[item.strip() for item in str(record.get("assigned_classes", "")).split(",") if item.strip()])
-                    edit_subjects = st.multiselect("Assigned Subjects", [*subject_options, "ALL"], default=[item.strip() for item in str(record.get("assigned_subjects", "")).split(",") if item.strip()])
-                    edit_read_all = st.checkbox("Allow Read-Only Access to Other Classes", value=bool(record.get("read_all_classes")))
-                    if st.form_submit_button("Save Staff Access"):
-                        staff_repo.update_staff_member(record["staff_id"], {
-                            "assigned_classes": edit_classes,
-                            "assigned_subjects": edit_subjects,
-                            "read_all_classes": edit_read_all,
-                        })
-                        st.success("Staff access updated.")
-                reset_pin = st.text_input("New Temporary PIN", type="password", key=f"reset-pin-{record['staff_id']}")
-                if st.button("Reset PIN", key=f"reset-{record['staff_id']}"):
-                    staff_repo.update_staff_member(record["staff_id"], {"pin_hash": hash_pin(reset_pin), "must_change_pin": True})
-                    st.success("PIN reset.")
-                toggle_status = "Revoked" if str(record.get("status", "")).lower() == "active" else "Active"
-                if st.button(f"Set {toggle_status}", key=f"status-{record['staff_id']}"):
-                    staff_repo.update_staff_member(record["staff_id"], {"status": toggle_status})
-                    st.success(f"Staff status set to {toggle_status}.")
-        st.subheader("Exam Lock / Freeze")
-        with st.form("exam-locks"):
-            year = st.text_input("Academic Year", value=brand["academic_year"])
-            locks = staff_repo.load_locked_exams()
-            lock_map = {(row["academic_year"], row["exam_name"]): bool(row.get("locked")) for row in locks}
-            for exam in ["FA1", "FA2", "Quarterly", "FA3", "FA4", "Half-Yearly", "Pre-Final", "Annual"]:
-                checked = lock_map.get((year, exam), False)
-                if st.checkbox(f"Lock {exam}", value=checked, key=f"lock-{exam}"):
-                    pass
-            if st.form_submit_button("Save Exam Locks"):
-                updated_by = st.session_state.username
+        try:
+            all_staff = staff_repo.load_staff_logins()
+            all_classes = [f"{row['grade']}-{row['section']}" for row in register.students() if row.get("section")]
+            class_options = sorted(dict.fromkeys(all_classes))
+            from academics import subject_options as _get_subject_options
+            subject_options = sorted(dict.fromkeys(_get_subject_options(register.exam_marks())))
+            st.subheader("Create New Teacher Login")
+            with st.form("create-teacher-login", clear_on_submit=True):
+                full_name = st.text_input("Full Name")
+                username = st.text_input("Username").strip().lower()
+                temp_pin = st.text_input("Temporary PIN", type="password")
+                assigned_classes = st.multiselect("Assigned Classes", [*class_options, "ALL"])
+                assigned_subjects = st.multiselect("Assigned Subjects", [*subject_options, "ALL"])
+                read_all_classes = st.checkbox("Allow Read-Only Access to Other Classes", value=False)
+                if st.form_submit_button("Create Teacher Login", type="primary"):
+                    if any(str(row.get("username", "")).strip().lower() == username for row in all_staff):
+                        st.error("Username already exists.")
+                    else:
+                        try:
+                            record = staff_repo.save_staff_member({
+                                "staff_id": f"STF-{uuid.uuid4().hex[:8].upper()}",
+                                "username": username,
+                                "full_name": full_name,
+                                "pin_hash": hash_pin(temp_pin),
+                                "must_change_pin": True,
+                                "role": "Teacher",
+                                "assigned_classes": assigned_classes,
+                                "assigned_subjects": assigned_subjects,
+                                "read_all_classes": read_all_classes,
+                                "status": "Active",
+                            })
+                            st.success(f"Created staff login for {record['full_name']}.")
+                        except Exception as error:
+                            st.error(str(error))
+            st.subheader("Manage Existing Staff")
+            if all_staff:
+                st.dataframe(pd.DataFrame([{k: v for k, v in row.items() if k != 'pin_hash'} for row in all_staff]), hide_index=True, use_container_width=True)
+                staff_map = {f"{row['full_name']} · {row['username']} · {row['status']}": row for row in all_staff}
+                selected_staff = st.selectbox("Select staff member", ["Select staff", *staff_map], key="staff-admin-select")
+                if selected_staff != "Select staff":
+                    record = staff_map[selected_staff]
+                    with st.form(f"edit-staff-{record['staff_id']}"):
+                        edit_classes = st.multiselect("Assigned Classes", [*class_options, "ALL"], default=[item.strip() for item in str(record.get("assigned_classes", "")).split(",") if item.strip()])
+                        edit_subjects = st.multiselect("Assigned Subjects", [*subject_options, "ALL"], default=[item.strip() for item in str(record.get("assigned_subjects", "")).split(",") if item.strip()])
+                        edit_read_all = st.checkbox("Allow Read-Only Access to Other Classes", value=bool(record.get("read_all_classes")))
+                        if st.form_submit_button("Save Staff Access"):
+                            staff_repo.update_staff_member(record["staff_id"], {
+                                "assigned_classes": edit_classes,
+                                "assigned_subjects": edit_subjects,
+                                "read_all_classes": edit_read_all,
+                            })
+                            st.success("Staff access updated.")
+                    reset_pin = st.text_input("New Temporary PIN", type="password", key=f"reset-pin-{record['staff_id']}")
+                    if st.button("Reset PIN", key=f"reset-{record['staff_id']}"):
+                        staff_repo.update_staff_member(record["staff_id"], {"pin_hash": hash_pin(reset_pin), "must_change_pin": True})
+                        st.success("PIN reset.")
+                    toggle_status = "Revoked" if str(record.get("status", "")).lower() == "active" else "Active"
+                    if st.button(f"Set {toggle_status}", key=f"status-{record['staff_id']}"):
+                        staff_repo.update_staff_member(record["staff_id"], {"status": toggle_status})
+                        st.success(f"Staff status set to {toggle_status}.")
+            st.subheader("Exam Lock / Freeze")
+            with st.form("exam-locks"):
+                year = st.text_input("Academic Year", value=brand["academic_year"])
+                locks = staff_repo.load_locked_exams()
+                lock_map = {(row["academic_year"], row["exam_name"]): bool(row.get("locked")) for row in locks}
                 for exam in ["FA1", "FA2", "Quarterly", "FA3", "FA4", "Half-Yearly", "Pre-Final", "Annual"]:
-                    locked = st.session_state.get(f"lock-{exam}", False)
-                    staff_repo.set_exam_locked(year, exam, locked, updated_by)
-                st.success("Exam locks updated.")
+                    checked = lock_map.get((year, exam), False)
+                    if st.checkbox(f"Lock {exam}", value=checked, key=f"lock-{exam}"):
+                        pass
+                if st.form_submit_button("Save Exam Locks"):
+                    updated_by = st.session_state.username
+                    for exam in ["FA1", "FA2", "Quarterly", "FA3", "FA4", "Half-Yearly", "Pre-Final", "Annual"]:
+                        locked = st.session_state.get(f"lock-{exam}", False)
+                        staff_repo.set_exam_locked(year, exam, locked, updated_by)
+                    st.success("Exam locks updated.")
+        except Exception as error:
+            logger.log_event("ERROR", "app", "Could not open Staff & Access Control.", error_obj=error,
+                             context=f"tenant={tenant}; exception={type(error).__name__}: {error}")
+            st.error(f"Could not open Staff & Access Control: {type(error).__name__}: {error}")
         st.stop()
     pages = ["Overview", "Class & Section Summary", "Manual entry"]
     if teacher:

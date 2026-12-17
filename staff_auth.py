@@ -105,7 +105,4 @@ def is_exam_locked(locked_exams: list[dict], academic_year: str, exam_name: str)
 
 
 def mask_phone(phone: str) -> str:
-    digits = "".join(ch for ch in str(phone) if ch.isdigit())
-    if len(digits) <= 5:
-        return digits
-    return digits[:5] + "*" * (len(digits) - 5)
+    return "Hidden"
