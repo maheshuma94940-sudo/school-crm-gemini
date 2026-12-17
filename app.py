@@ -620,16 +620,25 @@ elif page == "Class & Section Summary":
         frame["section"] = frame["section"].replace("", "Unassigned")
         totals = frame.groupby(["grade","section"]).agg(
             Students=("student_id","count"), Collected=("paid","sum"), Outstanding=("balance","sum")).reset_index()
-        if principal:
+        if user_role in {"principal", "developer"}:
             by_class = totals.groupby("grade")[["Collected","Outstanding"]].sum().astype(float)
             st.subheader("Annual fees by class")
-            st.bar_chart(by_class, stack=False)
+            for grade_val, row_vals in by_class.iterrows():
+                collected_amt = float(row_vals["Collected"])
+                outstanding_amt = float(row_vals["Outstanding"])
+                total_amt = collected_amt + outstanding_amt
+                ratio = (collected_amt / total_amt) if total_amt > 0 else 0.0
+                st.progress(ratio, text=f"Class {grade_val} · Collected ₹{collected_amt:,.0f} · Outstanding ₹{outstanding_amt:,.0f} ({ratio:.1%})")
             modes = dict.fromkeys(PAYMENT_MODES, 0)
             for event in register.transactions(current_year=True):
                 modes[event["mode"]] += money(event["amount"])
             st.subheader("Register payments by mode")
             st.caption("Itemized payments in the current register, including archived accounts. Opening balances are excluded.")
-            st.bar_chart(pd.Series(modes, name="Amount").astype(float))
+            total_modes = float(sum(modes.values()))
+            for mode_name, mode_amt in modes.items():
+                amt_float = float(mode_amt)
+                mode_ratio = (amt_float / total_modes) if total_modes > 0 else 0.0
+                st.progress(mode_ratio, text=f"{mode_name} · ₹{amt_float:,.2f} ({mode_ratio:.1%})")
         st.dataframe(totals.rename(columns={"grade":"Class","section":"Section"}),hide_index=True)
     else:
         st.info("No active students.")
